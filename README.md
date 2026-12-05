@@ -16,6 +16,9 @@ Se abre la ventana con el menú lateral. También funciona con **F5** en VS Code
 
 La demostración sin ventanas se ejecuta con `python -m botilleria.demo` (con el mismo `PYTHONPATH`).
 
+Para preparar el entorno completo en Ubuntu (Python, entorno virtual y MySQL Server), ver
+[Instalación en Ubuntu 26.04 LTS](#instalación-en-ubuntu-2604-lts-mysql-server-84).
+
 ### Comprobar Tkinter
 
 ```bash
@@ -68,6 +71,154 @@ La franja inferior de la ventana muestra de dónde vienen los datos (`Archivos C
 - Si MySQL se apaga a mitad de la sesión, la aplicación avisa y ese cambio no queda guardado. Vuelve a conectar desde Configuración para recargar lo que hay en la base.
 - `config/database.json` guarda la contraseña como texto. Si usas una contraseña real, no subas ese archivo a GitHub.
 
+## Instalación en Ubuntu 26.04 LTS (MySQL Server 8.4)
+
+La sección anterior describe XAMPP, que es la vía habitual en Windows. En Ubuntu conviene usar
+**MySQL Server 8.4** instalado como servicio del sistema. Estos pasos se verificaron en
+Ubuntu 26.04.1 LTS (Resolute Raccoon) con `mysql Ver 8.4.13-0ubuntu0.26.04.2`.
+
+### 1. Requisitos
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-venv python3-tk git mysql-server
+python3 --version          # 3.12 o superior
+python3 -m tkinter         # debe abrir una ventanita de prueba
+mysql --version            # mysql Ver 8.4.x
+```
+
+Si el servicio no queda activo tras la instalación:
+
+```bash
+sudo systemctl enable --now mysql
+sudo systemctl status mysql --no-pager   # Active: active (running)
+```
+
+### 2. Descargar el proyecto y crear el entorno
+
+```bash
+git clone https://github.com/jai-zelada-duoc/Botilleria_v2.1.git
+cd Botilleria_v2.1
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Cada vez que abras una terminal nueva: `cd ~/Botilleria_v2.1 && source .venv/bin/activate`.
+
+### 3. Entender el usuario `root` de Ubuntu
+
+En Ubuntu, `root` de MySQL usa autenticación por **socket** (`auth_socket`): entra sin contraseña
+solo si el proceso corre como root del sistema. Por eso funcionan `sudo mysql` y
+`sudo mysql < archivo.sql`, pero fallan `mysql -u root -p...` y `mysqldump` sin `sudo`:
+
+```text
+ERROR 1698 (28000): Access denied for user 'root'@'localhost'
+```
+
+La aplicación se conecta por **TCP a `127.0.0.1`**, que corresponde a otro usuario
+(`root@127.0.0.1`). Hay que crearlo con la misma contraseña que figura en `config/database.json`:
+
+```bash
+sudo mysql <<'SQL'
+CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY 'Ax.201316545';
+GRANT ALL PRIVILEGES ON botilleria.* TO 'root'@'127.0.0.1';
+FLUSH PRIVILEGES;
+SQL
+```
+
+Así conviven los dos accesos: `sudo mysql` para administrar y `root@127.0.0.1` para la aplicación.
+No hace falta cambiar la contraseña de `root@localhost`.
+
+### 4. Crear la base de datos
+
+```bash
+sudo mysql < database/botilleria-database.sql
+```
+
+El script crea la base `botilleria`, sus 10 tablas y los datos de ejemplo. Si la base ya existía
+con tablas parciales, la importación se detiene con `ERROR 1050 ... Table 'clientes' already exists`;
+en ese caso conviene respaldar y recrear:
+
+```bash
+sudo mysqldump botilleria > ~/respaldo-botilleria-$(date +%F).sql
+sudo chown $USER: ~/respaldo-botilleria-*.sql
+sudo mysql -e "DROP DATABASE botilleria;"
+sudo mysql < database/botilleria-database.sql
+```
+
+Comprobar que quedó completa:
+
+```bash
+sudo mysql -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='botilleria';"
+```
+
+Debe devolver **10**. Las tablas son `clientes`, `productos`, `bebidas`, `snacks`, `pedidos`,
+`detalles_pedidos`, `pagos`, `pagos_tarjeta`, `pagos_efectivo` y `pagos_billetera`, con
+12 clientes, 22 productos y 11 pedidos de ejemplo.
+
+Si prefieres no borrar la base existente, importa en otra y ajusta `"database"` en
+`config/database.json`:
+
+```bash
+sudo mysql -e "CREATE DATABASE botilleria_v21 CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"
+sed -e 's/^CREATE DATABASE IF NOT EXISTS botilleria$/CREATE DATABASE IF NOT EXISTS botilleria_v21/' \
+    -e 's/^USE botilleria;$/USE botilleria_v21;/' database/botilleria-database.sql | sudo mysql
+sudo mysql -e "GRANT ALL PRIVILEGES ON botilleria_v21.* TO 'root'@'127.0.0.1'; FLUSH PRIVILEGES;"
+```
+
+### 5. Probar la conexión por TCP
+
+Es el mismo camino que usará la aplicación:
+
+```bash
+mysql -h 127.0.0.1 -u root -pAx.201316545 botilleria \
+  -e "SELECT (SELECT COUNT(*) FROM clientes) clientes, (SELECT COUNT(*) FROM productos) productos, (SELECT COUNT(*) FROM pedidos) pedidos;"
+```
+
+Debe responder `12 | 22 | 11`. El aviso `Using a password on the command line interface can be
+insecure` es informativo y no afecta al resultado.
+
+### 6. Abrir la aplicación
+
+```bash
+PYTHONPATH=src python -m botilleria
+```
+
+Como `config/database.json` trae `"conectar_al_iniciar": true`, la ventana debe abrir directamente
+en MySQL: la franja inferior muestra `MySQL · botilleria en 127.0.0.1:3306`. Si no ocurre, entra a
+**Configuración → Persistencia y conexión a MySQL**, pulsa **Probar conexión** y luego
+**Guardar y aplicar**.
+
+Para volver a los archivos CSV, elige **Archivos CSV (carpeta data/)** y **Guardar y aplicar**.
+
+### 7. Pruebas automáticas
+
+```bash
+PYTHONPATH=src python -m unittest discover -s tests -v    # Ran 10 tests ... OK
+PYTHONPATH=src python -m botilleria.demo                  # demostración sin ventanas
+```
+
+### 8. Problemas frecuentes en Ubuntu
+
+| Mensaje | Causa y solución |
+| --- | --- |
+| `ERROR 1698 (28000)` | `root@localhost` usa socket: usa `sudo mysql`, o el usuario TCP `root@127.0.0.1` |
+| `ERROR 1050 ... Table 'clientes' already exists` | La base ya existía: respalda, `DROP DATABASE botilleria;` e importa de nuevo |
+| `ERROR 1045 ... Access denied for user 'root'@'127.0.0.1'` | Falta crear el usuario TCP del paso 3, o la contraseña no coincide con `config/database.json` |
+| `Can't connect to MySQL server on '127.0.0.1'` | Servicio detenido: `sudo systemctl start mysql` |
+| `cryptography package is required for sha256_password or caching_sha2_password` | `pip install cryptography` dentro del entorno virtual |
+| `No module named tkinter` | `sudo apt install python3-tk` |
+| `No module named botilleria` | Falta `PYTHONPATH=src` o `pip install -e .` |
+| `No module named mysql.connector` | `pip install -r requirements.txt`; sin la librería la aplicación sigue con CSV |
+
+### 9. Mantenimiento
+
+- **Respaldo de la base:** `sudo mysqldump botilleria > ~/botilleria-$(date +%F).sql`.
+- **Volver a los datos de ejemplo:** `git checkout -- data/` restaura los CSV originales.
+- **Contraseña en texto plano:** `config/database.json` guarda la clave de MySQL sin cifrar. En un
+  repositorio público conviene usar una contraseña de laboratorio y no una real.
+
 ## Datos (carpeta `data/`)
 
 | Archivo | Contenido | Uso |
@@ -89,7 +240,7 @@ src/botilleria/vista/           ventanas Tkinter y ttk
 config/database.json            datos de conexión a MySQL
 database/                       script SQL de la base y sus pruebas
 data/                           clientes.csv y productos.csv
-tests/                          pruebas (configuración de MySQL; el resto, pendiente)
+tests/                          pruebas de configuración de MySQL y de persistencia CSV (10 pruebas)
 ```
 
 ## Clases del modelo
