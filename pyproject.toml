@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "botilleria-poo"
+version = "2.1.0"
+description = "Área de ventas de una botillería con POO, MVC, CSV y MySQL"
+requires-python = ">=3.12"
+dependencies = ["mysql-connector-python>=8.0"]
+
+[project.scripts]
+botilleria = "botilleria.__main__:main"
+botilleria-demo = "botilleria.demo:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

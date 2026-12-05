@@ -1,0 +1,4 @@
+id,tipo,nombre,precio,stock,mililitros,categoria
+P001,bebida,Cerveza Cristal,1500,20,355,
+P002,bebida,Cerveza Royal,1500,10,355,
+P003,snack,Papas fritas,2500,15,,Acompañamiento
